@@ -4,7 +4,7 @@ deepsec uses two Vercel products. Most people only need the first.
 
 | Product | When you need it |
 |---|---|
-| **[AI Gateway](https://vercel.com/docs/ai-gateway)** | Always — for `process` and `revalidate`. One token covers both Claude and Codex; the gateway adds provider failover, observability, and zero data retention on top. |
+| **[AI Gateway](https://vercel.com/docs/ai-gateway)** | Recommended for API-backed `process` and `revalidate`, and required for sandboxed Codex runs. One token covers both Claude and Codex; the gateway adds provider failover, observability, and zero data retention on top. |
 | **[Vercel Sandbox](https://vercel.com/docs/vercel-sandbox)** | Only for `deepsec sandbox process` (distributed scans across microVMs). Skip it if you're running locally. |
 
 Both have a free tier suitable for evaluation. Real scans on production codebases will exceed the free tier — see [Costs and credits](#costs-and-credits) below.
@@ -96,12 +96,29 @@ After topping up, **re-run the same command**. It picks up exactly where it stop
 
 ## Subscriptions (Claude Pro / ChatGPT Plus)
 
-If `claude` or `codex` is logged in on this machine, non-sandbox runs (`process`, `revalidate`, `triage`) can fall back to that subscription session — no API key needed:
+If `claude` or `codex` is logged in on this machine, non-sandbox runs can
+fall back to that subscription session — no API key needed. Claude can
+cover `process`, `revalidate`, and `triage`; Codex covers `process` and
+`revalidate`.
 
 ```bash
 claude login    # for --agent claude
 codex login     # for --agent codex
 ```
+
+For Codex, you can force subscription auth and ignore any API/gateway
+variables in the environment:
+
+```bash
+pnpm deepsec process --agent codex --codex-auth subscription --limit 10 --concurrency 2
+pnpm deepsec revalidate --agent codex --codex-auth subscription --concurrency 2
+```
+
+`--codex-auth auto` is the default: API/gateway credentials win when
+present, then local `CODEX_HOME/auth.json` or `~/.codex/auth.json` is
+used. `--codex-auth api` requires API/gateway credentials and never uses
+local ChatGPT auth. You can set `DEEPSEC_CODEX_AUTH` or
+`defaultCodexAuth` in `deepsec.config.ts` to avoid repeating the flag.
 
 Subscriptions are useful for **evaluating** deepsec but generally do not have enough headroom for full repo scans. The Claude weekly / 5-hour and ChatGPT Plus quotas trip well before a real codebase is finished. Switch to the gateway (or a direct provider key) once you're past evaluation.
 
@@ -132,6 +149,10 @@ Mix freely — gateway for Claude, direct for OpenAI, etc. The explicit values a
 ## Vercel Sandbox
 
 Only needed for `deepsec sandbox process` (and `deepsec sandbox-all`). Skip this section if you're running everything locally.
+
+Codex subscription auth is not available in Vercel Sandbox: the worker
+VM cannot use your local `codex login` session. Run sandbox Codex jobs
+with `--codex-auth api` and `AI_GATEWAY_API_KEY` / `OPENAI_API_KEY`.
 
 deepsec supports both auth methods the Sandbox SDK accepts. Pick whichever fits your environment — no deepsec config beyond setting the right env vars in `.env.local`. Reference: [Sandbox authentication](https://vercel.com/docs/vercel-sandbox/concepts/authentication).
 
@@ -188,6 +209,8 @@ If the sandbox can't authenticate, the spawn fails with the SDK's error. Re-run 
 | Symptom | What it means | Fix |
 |---|---|---|
 | `Missing AI credentials for --agent claude` / `codex` | No credential present on this machine. | Set `AI_GATEWAY_API_KEY=vck_…` in `.env.local`, or run `claude login` / `codex login` to use a subscription. |
+| `Missing file-backed Codex subscription credentials` | `--codex-auth subscription` was requested, but Codex did not write `auth.json` under `CODEX_HOME` / `~/.codex`. | Run `codex login` with file-backed credentials available, or use `--codex-auth api`. |
+| `Codex subscription auth is local-only` | A sandbox command was run with `--codex-auth subscription`. | Use `--codex-auth api` plus `AI_GATEWAY_API_KEY` / `OPENAI_API_KEY` for sandbox runs. |
 | `401 Unauthorized` from `process` / `revalidate` | Credential present but rejected. | OIDC: re-run `vercel env pull` (token may have expired — 12 h). API key: regenerate in the dashboard. Confirm `.env.local` is in the cwd deepsec runs from. |
 | `✘ Stopped: Vercel AI Gateway credits exhausted` | Gateway balance is $0. | [Top up](https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%3Fmodal%3Dtop-up), then re-run the same command — it resumes from where it stopped. |
 | `✘ Stopped: Anthropic API credits exhausted` | Direct Anthropic account out of credits. | Top up at [Anthropic Console](https://console.anthropic.com/), or switch to the gateway. |

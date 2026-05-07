@@ -1,6 +1,10 @@
 import { defaultModelForAgent } from "../agent-defaults.js";
 import { BOLD, CYAN, DIM, GREEN, RED, RESET } from "../formatters.js";
-import { assertAgentCredential, assertSandboxCredential } from "../preflight.js";
+import {
+  assertAgentCredential,
+  assertSandboxCredential,
+  resolveCodexAuthMode,
+} from "../preflight.js";
 import { resolveAgentType } from "../resolve-agent-type.js";
 import { resolveProjectId } from "../resolve-project-id.js";
 import { checkStatus, collect, launch, orchestrate } from "../sandbox/orchestrator.js";
@@ -24,8 +28,13 @@ interface SandboxOpts {
 /**
  * Extract a value for a named flag from the passthrough args array.
  * e.g. extractFlag(["--limit", "50", "--force"], "--limit") => "50"
+ * e.g. extractFlag(["--limit=50", "--force"], "--limit") => "50"
  */
-function extractFlag(args: string[], flag: string): string | undefined {
+export function extractFlag(args: string[], flag: string): string | undefined {
+  const equalsPrefix = `${flag}=`;
+  const equalsArg = args.find((arg) => arg.startsWith(equalsPrefix));
+  if (equalsArg) return equalsArg.slice(equalsPrefix.length);
+
   const idx = args.indexOf(flag);
   if (idx === -1 || idx + 1 >= args.length) return undefined;
   const val = args[idx + 1];
@@ -33,8 +42,8 @@ function extractFlag(args: string[], flag: string): string | undefined {
   return val;
 }
 
-function hasFlag(args: string[], flag: string): boolean {
-  return args.includes(flag);
+export function hasFlag(args: string[], flag: string): boolean {
+  return args.includes(flag) || args.some((arg) => arg.startsWith(`${flag}=`));
 }
 
 /**
@@ -44,6 +53,11 @@ function hasFlag(args: string[], flag: string): boolean {
  *   number    — flag present with a positive integer value (--reinvestigate 2)
  */
 export function extractReinvestigate(args: string[]): boolean | number | undefined {
+  const equalsValue = extractFlag(args, "--reinvestigate");
+  if (equalsValue !== undefined) {
+    const n = parseInt(equalsValue, 10);
+    return !Number.isNaN(n) && n >= 1 ? n : true;
+  }
   const idx = args.indexOf("--reinvestigate");
   if (idx === -1) return undefined;
   const val = args[idx + 1];
@@ -64,6 +78,8 @@ function buildConfig(
   // Auto-derive vCPUs from concurrency if not explicitly set (max 8, must be even)
   const vcpus = opts.vcpus ?? Math.min(Math.ceil(concurrency / 2) * 2, 8);
   const agentType = resolveAgentType(extractFlag(args, "--agent"));
+  const codexAuth =
+    agentType === "codex" ? resolveCodexAuthMode(extractFlag(args, "--codex-auth")) : undefined;
   return {
     projectId,
     command: subcommand,
@@ -74,6 +90,7 @@ function buildConfig(
     concurrency,
     batchSize: parseInt(extractFlag(args, "--batch-size") ?? "5", 10) || 5,
     agentType,
+    codexAuth,
     model: extractFlag(args, "--model") ?? defaultModelForAgent(agentType),
     snapshotId: opts.snapshotId,
     saveSnapshot: opts.saveSnapshot ?? false,
@@ -147,7 +164,7 @@ export async function sandboxCommand(subcommand: string, opts: SandboxOpts) {
   // both a Vercel auth token (to create the sandbox) and an AI token (to
   // inject into the firewall transform).
   assertSandboxCredential();
-  assertAgentCredential(config.agentType, { inSandbox: true });
+  assertAgentCredential(config.agentType, { inSandbox: true, codexAuth: config.codexAuth });
 
   console.log(
     `${BOLD}Sandbox${RESET} — ${CYAN}${config.command}${RESET} — ${BOLD}${config.projectId}${RESET}`,
@@ -155,6 +172,7 @@ export async function sandboxCommand(subcommand: string, opts: SandboxOpts) {
   console.log(`  Sandboxes: ${config.sandboxCount} x ${config.vcpus} vCPUs`);
   if (config.limit) console.log(`  Limit: ${config.limit}`);
   if (config.filter) console.log(`  Filter: ${config.filter}`);
+  if (config.codexAuth) console.log(`  Codex auth: ${config.codexAuth}`);
   if (opts.detach) console.log(`  ${CYAN}Detached mode — will exit after dispatch${RESET}`);
   if (config.extraArgs.length > 0) console.log(`  Passthrough: ${config.extraArgs.join(" ")}`);
   console.log();

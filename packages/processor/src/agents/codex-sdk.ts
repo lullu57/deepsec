@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { RefusalReport } from "@deepsec/core";
+import { type CodexAuthMode, parseCodexAuthMode, type RefusalReport } from "@deepsec/core";
 import {
   Codex,
   type CodexOptions,
@@ -67,6 +67,11 @@ function pickSandboxMode(): "danger-full-access" | "workspace-write" {
  * model through it.
  */
 const CUSTOM_PROVIDER_ID = "ai_gateway";
+const GATEWAY_OPENAI_BASE_URL = "https://ai-gateway.vercel.sh/v1";
+
+function nonEmptyEnv(value: string | undefined): string | undefined {
+  return value && value.trim().length > 0 ? value : undefined;
+}
 
 /**
  * The codex CLI persists thread state to `$CODEX_HOME/sessions/` (defaulting
@@ -218,7 +223,6 @@ const CODEX_ENV_ALLOWLIST = new Set<string>([
   "PWD",
   // Node/JS toolchain (codex CLI is node)
   "NODE_PATH",
-  "NODE_OPTIONS",
   "NPM_CONFIG_USERCONFIG",
   // Rust tracing (codex's Rust binary respects RUST_LOG/RUST_BACKTRACE)
   "RUST_LOG",
@@ -270,19 +274,26 @@ interface CodexInvocation {
   codexHome: string;
 }
 
-function buildCodexInvocation(): CodexInvocation {
+function buildCodexInvocation(authMode: CodexAuthMode = "auto"): CodexInvocation {
   // Decide between gateway mode (orchestrator has an API token, we route
   // through Vercel AI Gateway via a custom provider) and subscription mode
   // (no token but the user has run `codex login` on this machine — let
   // codex use its default openai provider against their session). Sandbox
   // workers always go gateway; the preflight ensures a token is present
   // before we ever get here in that path.
-  const haveApiToken = !!(process.env.OPENAI_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
-  const subscriptionHome = haveApiToken ? null : findCodexSubscriptionAuth();
+  const codexApiKey =
+    nonEmptyEnv(process.env.OPENAI_API_KEY) ?? nonEmptyEnv(process.env.AI_GATEWAY_API_KEY);
+  const haveApiToken = authMode !== "subscription" && !!codexApiKey;
+  const subscriptionHome = authMode === "api" || haveApiToken ? null : findCodexSubscriptionAuth();
 
   const codexHome = makeCodexHome();
   if (subscriptionHome) {
     mirrorCodexAuthJson(subscriptionHome, codexHome);
+  } else if (authMode === "subscription") {
+    cleanupCodexHome(codexHome);
+    throw new Error(
+      "Codex subscription auth requested, but no file-backed auth.json was found. Run `codex login` and verify CODEX_HOME/auth.json or ~/.codex/auth.json exists.",
+    );
   }
 
   const extras: Record<string, string> = { CODEX_HOME: codexHome };
@@ -317,8 +328,16 @@ function buildCodexInvocation(): CodexInvocation {
   // Gateway mode (default): AI Gateway exposes an OpenAI-compatible
   // endpoint. Both vars are honored; OPENAI_BASE_URL takes precedence
   // when both are set.
-  const baseUrl = process.env.OPENAI_BASE_URL ?? process.env.ANTHROPIC_BASE_URL ?? undefined;
-  const apiKey = process.env.OPENAI_API_KEY ?? process.env.ANTHROPIC_AUTH_TOKEN ?? undefined;
+  const baseUrl =
+    nonEmptyEnv(process.env.OPENAI_BASE_URL) ??
+    (nonEmptyEnv(process.env.AI_GATEWAY_API_KEY) ? GATEWAY_OPENAI_BASE_URL : undefined);
+  const apiKey = codexApiKey;
+  if (authMode === "api" && !apiKey) {
+    cleanupCodexHome(codexHome);
+    throw new Error(
+      "Codex API auth requested, but no OPENAI_API_KEY or AI Gateway token was available.",
+    );
+  }
 
   const providerConfig: Record<string, string | boolean> = {
     name: "Vercel AI Gateway (OpenAI-compat)",
@@ -394,6 +413,12 @@ function cleanupStderrLog(p: string | null): void {
     fs.unlinkSync(p);
   } catch {}
 }
+
+export const __codexTest = {
+  buildCodexInvocation,
+  cleanupCodexHome,
+  cleanupStderrLog,
+};
 
 function shortPath(p: string): string {
   return p.split("/").slice(-3).join("/");
@@ -630,15 +655,16 @@ export class CodexAgentSdkPlugin implements AgentPlugin {
     const { batch, projectRoot, promptTemplate, projectInfo, config, signal } = params;
     const model = (config.model as string) ?? DEFAULT_MODEL;
     const effort = (config.reasoningEffort as ModelReasoningEffort) ?? DEFAULT_EFFORT;
+    const codexAuth = parseCodexAuthMode(config.codexAuth, "config.codexAuth");
 
     yield {
       type: "started",
-      message: `Investigating ${batch.length} file(s) with Codex SDK (${model}, effort=${effort})`,
+      message: `Investigating ${batch.length} file(s) with Codex SDK (${model}, effort=${effort}, auth=${codexAuth})`,
     };
 
     const basePrompt = buildInvestigatePrompt({ promptTemplate, projectInfo, batch });
     const prompt = `${codexEnvironmentPreamble(projectRoot)}\n\n${basePrompt}`;
-    const invocation = buildCodexInvocation();
+    const invocation = buildCodexInvocation(codexAuth);
     // Idempotent cleanup the finally block runs whether we exit via return,
     // throw, or generator close. Each helper swallows missing-target errors,
     // so calling them twice is safe.
@@ -876,6 +902,7 @@ export class CodexAgentSdkPlugin implements AgentPlugin {
     const { batch, projectRoot, projectInfo, config, force = false, signal } = params;
     const model = (config.model as string) ?? DEFAULT_MODEL;
     const effort = (config.reasoningEffort as ModelReasoningEffort) ?? DEFAULT_EFFORT;
+    const codexAuth = parseCodexAuthMode(config.codexAuth, "config.codexAuth");
 
     const built = buildRevalidatePrompt({
       batch,
@@ -888,10 +915,10 @@ export class CodexAgentSdkPlugin implements AgentPlugin {
 
     yield {
       type: "started",
-      message: `Revalidating ${totalFindings} finding(s) across ${batch.length} file(s) with Codex SDK (${model})`,
+      message: `Revalidating ${totalFindings} finding(s) across ${batch.length} file(s) with Codex SDK (${model}, auth=${codexAuth})`,
     };
 
-    const invocation = buildCodexInvocation();
+    const invocation = buildCodexInvocation(codexAuth);
     let cleanedUp = false;
     const cleanup = (): void => {
       if (cleanedUp) return;

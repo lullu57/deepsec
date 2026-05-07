@@ -67,10 +67,17 @@ If you feel like the `deepsec` should look at more parts of the code, give it [t
 
 ## AI provider
 
-When running locally, `deepsec` falls back to your existing `claude` /
-`codex` subscription if you've logged in on this machine. Subscriptions
-(Claude Pro/Max, ChatGPT Plus) are useful for evaluating deepsec but
-generally don't have enough headroom for full repo scans.
+When running locally, `deepsec` can use your existing `claude` / `codex`
+subscription if you've logged in on this machine. For Codex, make that
+choice explicit with file-backed ChatGPT auth:
+
+```bash
+codex login
+pnpm deepsec process --agent codex --codex-auth subscription --concurrency 2
+```
+
+Subscriptions (Claude Pro/Max, ChatGPT Plus) are useful for evaluating
+deepsec but generally don't have enough headroom for full repo scans.
 
 For real scans, use Vercel AI Gateway. One key covers both Claude and
 Codex, and the gateway's default quotas are sized for highly concurrent
@@ -81,10 +88,11 @@ AI_GATEWAY_API_KEY=vck_...
 ```
 
 See [docs/vercel-setup.md](docs/vercel-setup.md) for getting a key and
-for the Vercel Sandbox setup. To bypass the gateway, set
-`ANTHROPIC_AUTH_TOKEN` + `ANTHROPIC_BASE_URL` (or the OpenAI pair)
-explicitly. Explicit values always win over the `AI_GATEWAY_API_KEY`
-expansion.
+for the Vercel Sandbox setup. To bypass the gateway, set the Anthropic
+pair for `--agent claude` or the OpenAI pair for `--agent codex`.
+Explicit values always win over the `AI_GATEWAY_API_KEY` expansion unless
+you run Codex with `--codex-auth subscription`, which ignores API and
+gateway credentials for Codex.
 
 If a `process` or `revalidate` run halts because the upstream credential
 ran out of quota or credits, deepsec stops gracefully and tells you
@@ -102,7 +110,9 @@ pnpm deepsec sandbox process --project-id my-app --sandboxes 10 --concurrency 4
 Needs a Vercel account. The local working tree is tarballed and
 uploaded; `.git` is excluded. Both OIDC tokens (local) and access
 tokens (CI) are supported — see
-[docs/vercel-setup.md](docs/vercel-setup.md).
+[docs/vercel-setup.md](docs/vercel-setup.md). Codex subscription auth is
+local-only; sandbox runs must use `--codex-auth api` / gateway-backed
+credentials.
 
 ## Security model of deepsec itself
 
@@ -129,7 +139,7 @@ Running on a sandbox (see above) does limit the potential exposure substantially
 | `export`        | Per-finding JSON or directory of markdown files          |
 | `metrics`       | Cross-project counts: severities, vulns by type, TPs     |
 | `status`        | Snapshot of the project mirror                           |
-| `sandbox <cmd>` | Run any of the above on Vercel Sandbox microVMs          |
+| `sandbox <cmd>` | Run `scan`, `process`, `revalidate`, `triage`, or `report` on Vercel Sandbox microVMs |
 
 ## License
 

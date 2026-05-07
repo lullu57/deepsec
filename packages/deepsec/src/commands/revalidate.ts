@@ -1,9 +1,9 @@
-import type { Severity } from "@deepsec/core";
+import type { CodexAuthMode, Severity } from "@deepsec/core";
 import { readProjectConfig } from "@deepsec/core";
 import { revalidate } from "@deepsec/processor";
 import { defaultModelForAgent } from "../agent-defaults.js";
 import { BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW } from "../formatters.js";
-import { assertAgentCredential } from "../preflight.js";
+import { assertAgentCredential, resolveCodexAuthMode } from "../preflight.js";
 import { renderQuotaMessage } from "../quota-message.js";
 import { resolveAgentType } from "../resolve-agent-type.js";
 import { resolveProjectId } from "../resolve-project-id.js";
@@ -57,6 +57,7 @@ export async function revalidateCommand(opts: {
   projectId?: string;
   runId?: string;
   agent?: string;
+  codexAuth?: string;
   model?: string;
   maxTurns?: number;
   minSeverity?: string;
@@ -74,14 +75,16 @@ export async function revalidateCommand(opts: {
   const _project = readProjectConfig(projectId);
   const agentType = resolveAgentType(opts.agent);
   const model = opts.model ?? defaultModelForAgent(agentType);
+  const codexAuth = authModeForAgent(agentType, opts.codexAuth);
   const minSeverity = opts.minSeverity as Severity | undefined;
   const onlySlugs = parseCsv(opts.onlySlugs);
   const skipSlugs = parseCsv(opts.skipSlugs);
 
-  assertAgentCredential(agentType);
+  assertAgentCredential(agentType, { codexAuth });
 
   console.log(`${BOLD}Revalidating${RESET} findings for project ${BOLD}${projectId}${RESET}`);
   console.log(`  Agent: ${agentType} (${model})`);
+  if (codexAuth) console.log(`  Codex auth: ${codexAuth}`);
   if (minSeverity) console.log(`  Min severity: ${minSeverity}`);
   if (opts.force) console.log(`  ${YELLOW}Force re-checking all findings${RESET}`);
   if (opts.filter) console.log(`  Filter: ${opts.filter}`);
@@ -93,7 +96,7 @@ export async function revalidateCommand(opts: {
     projectId,
     runId: opts.runId,
     agentType,
-    config: { model, ...(opts.maxTurns ? { maxTurns: opts.maxTurns } : {}) },
+    config: buildModelConfig(model, opts.maxTurns, codexAuth),
     minSeverity,
     force: opts.force,
     limit: opts.limit,
@@ -128,4 +131,23 @@ export async function revalidateCommand(opts: {
       `  ${DIM}Tip: pass ${RESET}${BOLD}--force${RESET}${DIM} to revalidate findings again (e.g. after fixes).${RESET}`,
     );
   }
+}
+
+function authModeForAgent(
+  agentType: string,
+  provided: string | undefined,
+): CodexAuthMode | undefined {
+  return agentType === "codex" ? resolveCodexAuthMode(provided) : undefined;
+}
+
+function buildModelConfig(
+  model: string,
+  maxTurns: number | undefined,
+  codexAuth: CodexAuthMode | undefined,
+): Record<string, unknown> {
+  return {
+    model,
+    ...(maxTurns ? { maxTurns } : {}),
+    ...(codexAuth ? { codexAuth } : {}),
+  };
 }

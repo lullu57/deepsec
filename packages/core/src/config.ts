@@ -8,27 +8,42 @@ import type {
   PeopleProvider,
 } from "./plugin.js";
 
+export const CODEX_AUTH_MODES = ["auto", "subscription", "api"] as const;
+export type CodexAuthMode = (typeof CODEX_AUTH_MODES)[number];
+
+export function parseCodexAuthMode(value: unknown, source = "Codex auth mode"): CodexAuthMode {
+  if (value === undefined || value === null || value === "") return "auto";
+  if (typeof value === "string" && (CODEX_AUTH_MODES as readonly string[]).includes(value)) {
+    return value as CodexAuthMode;
+  }
+  throw new Error(
+    `${source} must be one of ${CODEX_AUTH_MODES.join(", ")}${typeof value === "string" ? `, got "${value}"` : ""}`,
+  );
+}
+
 /** A project the user wants to scan. */
 export interface ProjectDeclaration {
   id: string;
   /** Absolute or relative path to the codebase root. */
   root: string;
-  /** Optional GitHub URL of the form `https://github.com/owner/repo/blob/branch`. */
+  /** Reserved for compatibility; runtime exports read `data/<id>/project.json:githubUrl`. */
   githubUrl?: string;
-  /** Markdown injected into the AI prompt as repo context (replaces `data/<id>/INFO.md`). */
+  /** Reserved for compatibility; runtime prompts read `data/<id>/INFO.md`. */
   infoMarkdown?: string;
-  /** Free-form text appended to the AI prompt for this project. */
+  /** Reserved for compatibility; runtime prompts read `data/<id>/config.json:promptAppend`. */
   promptAppend?: string;
-  /** Path prefixes that should be processed before others. */
+  /** Reserved for compatibility; runtime ordering reads `data/<id>/config.json:priorityPaths`. */
   priorityPaths?: string[];
 }
 
 export interface DeepsecConfig {
   projects: ProjectDeclaration[];
   plugins?: DeepsecPlugin[];
-  /** Filter the matcher set used by `scan`. */
+  /** Reserved for compatibility; use `deepsec scan --matchers` for matcher filtering. */
   matchers?: { only?: string[]; exclude?: string[] };
   defaultAgent?: string;
+  /** Default Codex credential source for `--agent codex`: auto, subscription, or api. */
+  defaultCodexAuth?: CodexAuthMode;
   /** Override the data directory (default: `./data`). */
   dataDir?: string;
 }

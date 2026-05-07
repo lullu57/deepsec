@@ -1,3 +1,4 @@
+import type { CodexAuthMode } from "@deepsec/core";
 import type { Sandbox } from "@vercel/sandbox";
 
 /** Supported subcommands for sandbox execution. `enrich` is intentionally
@@ -21,6 +22,8 @@ export interface SandboxConfig {
   batchSize: number;
   /** Agent backend type — claude-agent-sdk or codex */
   agentType?: string;
+  /** Codex credential source when agentType is codex. */
+  codexAuth?: CodexAuthMode;
   /** Model to use */
   model: string;
   /** Restore from existing snapshot */

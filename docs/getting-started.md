@@ -22,11 +22,12 @@ pnpm install                                       # installs deepsec
 `deepsec.config.ts` (one `projects[]` entry pointing at `..`, id
 derived from your repo dir's basename), `data/<id>/INFO.md` (template
 with section placeholders), `data/<id>/SETUP.md` (per-project agent
-prompt), workspace-level `AGENTS.md`, `.env.local`, `.gitignore`. No
+prompt), workspace-level `AGENTS.md`, `.gitignore`, and a README. No
 custom matchers in the scaffold — add those later, only when a real
 finding shapes one for you.
 
-Open `.env.local` and pick one of:
+Create `.env.local` when you want API/gateway credentials, then pick one
+of:
 
 - **AI Gateway API key** — set `AI_GATEWAY_API_KEY=vck_…`. Get a key
   from [Vercel AI Gateway](https://vercel.com/ai-gateway). One key
@@ -37,11 +38,13 @@ Open `.env.local` and pick one of:
   expires after 12 hours; re-pull when you hit auth errors. Convenient
   if you're already using Vercel Sandbox (same token unlocks both).
 
-Prefer Anthropic directly? Set `ANTHROPIC_AUTH_TOKEN=sk-ant-…` and
-`ANTHROPIC_BASE_URL=https://api.anthropic.com` instead. If `claude` or
-`codex` is already logged in on this machine, non-sandbox runs
-(`process` / `revalidate` / `triage`) skip the token and reuse the
-subscription. See [vercel-setup.md](vercel-setup.md).
+Prefer Anthropic directly? Run with `--agent claude` and set
+`ANTHROPIC_AUTH_TOKEN=sk-ant-…` plus
+`ANTHROPIC_BASE_URL=https://api.anthropic.com`. If `claude` or `codex`
+is already logged in on this machine, non-sandbox runs can reuse that
+subscription. For Codex, force local ChatGPT auth with
+`pnpm deepsec process --agent codex --codex-auth subscription`. See
+[vercel-setup.md](vercel-setup.md).
 
 To scan a *different* codebase from the same `.deepsec/`, run
 `pnpm deepsec init-project <path>` — relative paths resolve against
@@ -108,11 +111,11 @@ pending AI investigation, etc.
 pnpm deepsec process --concurrency 5
 ```
 
-Defaults: Claude Opus, 5 files per batch,
+Defaults: Codex with `gpt-5.5`, 5 files per batch,
 5 batches in parallel = 25 files in flight at once. You can lower the
 parallelism (`--concurrency 1`) or set `--limit 50` to budget-cap.
 
-A rough cost guide (Opus, default settings):
+A rough cost guide (Claude Opus, when running `--agent claude`):
 
 | Files | Approx cost | Approx wall time |
 |---|---|---|

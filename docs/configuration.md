@@ -10,15 +10,14 @@ import myPlugin from "@my-org/deepsec-plugin-foo";
 export default defineConfig({
   projects: [
     { id: "my-app", root: "../my-app" },
-    { id: "service", root: "../service", githubUrl: "https://github.com/me/service/blob/main" },
+    { id: "service", root: "../service" },
   ],
   plugins: [myPlugin()],
 });
 ```
 
-For a fully-worked example exercising every common field
-(`infoMarkdown`, `promptAppend`, `priorityPaths`, an inline plugin),
-see [`samples/webapp/deepsec.config.ts`](../samples/webapp/deepsec.config.ts).
+For a worked plugin example, see
+[`samples/webapp/deepsec.config.ts`](../samples/webapp/deepsec.config.ts).
 
 ## Top-level fields
 
@@ -26,8 +25,8 @@ see [`samples/webapp/deepsec.config.ts`](../samples/webapp/deepsec.config.ts).
 |---|---|---|
 | `projects` | `ProjectDeclaration[]` | The codebases deepsec knows about. |
 | `plugins` | `DeepsecPlugin[]` | Loaded in order; later plugins override single-slot capabilities. |
-| `matchers` | `{ only?: string[]; exclude?: string[] }` | Filter the matcher set used by `scan`. |
 | `defaultAgent` | `string` | Default `--agent` value (`codex` or `claude`). See [models.md](models.md). |
+| `defaultCodexAuth` | `"auto" \| "subscription" \| "api"` | Default Codex credential source. `auto` preserves API/gateway-first behavior, `subscription` forces local `codex login` auth, and `api` never uses local ChatGPT auth. |
 | `dataDir` | `string` | Override the `data/` directory. Defaults to `./data`. |
 
 ## ProjectDeclaration
@@ -36,32 +35,31 @@ see [`samples/webapp/deepsec.config.ts`](../samples/webapp/deepsec.config.ts).
 |---|---|---|---|
 | `id` | `string` | yes | Used as `--project-id` and the data directory name (`data/<id>/`). |
 | `root` | `string` | yes | Absolute or relative path to the codebase. |
-| `githubUrl` | `string` | no | `https://github.com/owner/repo/blob/branch` — used in exports for clickable links. Auto-detected from `git remote` when omitted. |
-| `infoMarkdown` | `string` | no | Repo context injected into AI prompts. Overrides `data/<id>/INFO.md` if both are present. |
-| `promptAppend` | `string` | no | Free-form text appended to the system prompt for this project. |
-| `priorityPaths` | `string[]` | no | Path prefixes to process first. |
+
+Some older type definitions also accept `githubUrl`, `infoMarkdown`,
+`promptAppend`, and `priorityPaths` on the project declaration. The CLI
+does not consume those declaration fields today. Use the generated
+`data/<id>/project.json`, `INFO.md`, and `config.json` files below for
+runtime project metadata.
 
 ## INFO.md
 
-If `infoMarkdown` isn't set in the config, deepsec looks for
-`data/<id>/INFO.md` and injects its contents into the prompt for
-`process`, `triage`, and `revalidate`. A few hundred words of repo
-context (what the codebase does, the auth shape, the threat model,
+deepsec looks for `data/<id>/INFO.md` and injects its contents into the
+prompt for `process`, `triage`, and `revalidate`. A few hundred words of
+repo context (what the codebase does, the auth shape, the threat model,
 known false-positive sources) is the right length. See
 [getting-started.md](getting-started.md) for a coding-agent prompt that
 writes a good INFO.md.
 
 ## Matcher filtering
 
-```ts
-matchers: {
-  only: ["sql-injection", "auth-bypass"],   // run *only* these
-  exclude: ["framework-internal-header"],    // skip these
-}
+Use the scan CLI flag to bound the matcher set for a run:
+
+```bash
+pnpm deepsec scan --matchers sql-injection,auth-bypass
 ```
 
-If `only` is set, `exclude` is ignored. CLI flag `--matchers <slugs>`
-overrides the config when both are present.
+Config-level matcher filtering is not currently consumed by the CLI.
 
 ## Plugin order
 
@@ -90,7 +88,7 @@ Some legacy fields still live in `data/<id>/config.json`:
 ```
 
 This is read by `scan` and by the AI agents. It overrides the same fields
-on the project declaration if both are present.
+on the default runtime behavior.
 
 ## Environment variables
 
@@ -112,10 +110,27 @@ backend you're using.
 
 | Var | Used by | Purpose |
 |---|---|---|
-| `OPENAI_API_KEY` | `--agent codex` | Codex SDK token. Unset is fine if `AI_GATEWAY_API_KEY` is set, or if Codex routes through AI Gateway with the Anthropic token. |
+| `OPENAI_API_KEY` | `--agent codex` | Codex SDK token. Unset is fine if `AI_GATEWAY_API_KEY` is set or if `--codex-auth subscription` uses local `codex login` auth. |
 | `OPENAI_BASE_URL` | `--agent codex` | Default (when `AI_GATEWAY_API_KEY` is set): `https://ai-gateway.vercel.sh/v1`. |
+| `DEEPSEC_CODEX_AUTH` | `--agent codex` | Codex auth mode: `auto`, `subscription`, or `api`. CLI `--codex-auth` wins over this value; this value wins over `defaultCodexAuth`. |
 | `DEEPSEC_AGENT_DEBUG` | both backends | Set to `1` to enable verbose agent logging. |
 | `DEEPSEC_DATA_ROOT` | core | Override the data directory location. Equivalent to `dataDir` in config. |
+
+### Codex auth modes
+
+Use `--codex-auth subscription` when you specifically want local ChatGPT
+/ Codex subscription usage instead of API or gateway billing:
+
+```bash
+codex login
+pnpm deepsec process --agent codex --codex-auth subscription --limit 10 --concurrency 2
+```
+
+This mode requires file-backed Codex credentials at `CODEX_HOME/auth.json`
+or `~/.codex/auth.json`. It mirrors only that file into per-batch
+temporary `CODEX_HOME` directories so concurrent Codex instances do not
+share session state. It is local-only; `deepsec sandbox ...` must use
+`--codex-auth api` with `AI_GATEWAY_API_KEY` / `OPENAI_API_KEY`.
 
 ### Plugin-specific
 

@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { defineConfig, setLoadedConfig } from "@deepsec/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Stub @vercel/oidc so the preflight suite is hermetic: the real
@@ -22,6 +23,7 @@ import {
   applyAiGatewayDefaults,
   assertAgentCredential,
   assertSandboxCredential,
+  resolveCodexAuthMode,
 } from "../preflight.js";
 
 describe("assertAgentCredential", () => {
@@ -33,12 +35,16 @@ describe("assertAgentCredential", () => {
     saved = {
       ANTHROPIC_AUTH_TOKEN: process.env.ANTHROPIC_AUTH_TOKEN,
       OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+      AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY,
+      DEEPSEC_CODEX_AUTH: process.env.DEEPSEC_CODEX_AUTH,
       CLAUDE_HOME: process.env.CLAUDE_HOME,
       CODEX_HOME: process.env.CODEX_HOME,
       PATH: process.env.PATH,
     };
     delete process.env.ANTHROPIC_AUTH_TOKEN;
     delete process.env.OPENAI_API_KEY;
+    delete process.env.AI_GATEWAY_API_KEY;
+    delete process.env.DEEPSEC_CODEX_AUTH;
     // Point CLAUDE_HOME / CODEX_HOME and PATH at empty tmp dirs so the
     // suite is hermetic — the dev running tests may have a real
     // ~/.codex/auth.json or `claude` on $PATH, which would cause
@@ -58,6 +64,7 @@ describe("assertAgentCredential", () => {
     rmSync(emptyClaudeHome, { recursive: true, force: true });
     rmSync(emptyCodexHome, { recursive: true, force: true });
     rmSync(emptyPathDir, { recursive: true, force: true });
+    setLoadedConfig(defineConfig({ projects: [] }));
   });
 
   it("passes for claude-agent-sdk when ANTHROPIC_AUTH_TOKEN is set", () => {
@@ -91,9 +98,16 @@ describe("assertAgentCredential", () => {
     expect(() => assertAgentCredential("codex")).not.toThrow();
   });
 
-  it("passes for codex when only ANTHROPIC token is set (gateway fallback)", () => {
-    process.env.ANTHROPIC_AUTH_TOKEN = "x";
+  it("passes for codex when AI_GATEWAY_API_KEY is set", () => {
+    process.env.AI_GATEWAY_API_KEY = "x";
     expect(() => assertAgentCredential("codex")).not.toThrow();
+    expect(() => assertAgentCredential("codex", { codexAuth: "api" })).not.toThrow();
+  });
+
+  it("does not accept direct Anthropic-only credentials for codex", () => {
+    process.env.ANTHROPIC_AUTH_TOKEN = "x";
+    expect(() => assertAgentCredential("codex")).toThrow(/OPENAI_API_KEY/);
+    expect(() => assertAgentCredential("codex", { codexAuth: "api" })).toThrow(/--codex-auth api/);
   });
 
   it("passes for codex when ~/.codex/auth.json exists (subscription mode)", () => {
@@ -101,9 +115,35 @@ describe("assertAgentCredential", () => {
     expect(() => assertAgentCredential("codex")).not.toThrow();
   });
 
-  it("ignores codex subscription auth in sandbox mode", () => {
+  it("passes for codex subscription mode with auth.json and no API vars", () => {
     writeFileSync(join(emptyCodexHome, "auth.json"), "{}");
-    // With auth.json present, non-sandbox passes — sandbox still throws.
+    expect(() => assertAgentCredential("codex", { codexAuth: "subscription" })).not.toThrow();
+  });
+
+  it("codex subscription mode ignores API and gateway credentials", () => {
+    process.env.OPENAI_API_KEY = "x";
+    process.env.AI_GATEWAY_API_KEY = "gw";
+    expect(() => assertAgentCredential("codex", { codexAuth: "subscription" })).toThrow(
+      /codex login/,
+    );
+  });
+
+  it("codex api mode ignores auth.json and requires an API or gateway credential", () => {
+    writeFileSync(join(emptyCodexHome, "auth.json"), "{}");
+    expect(() => assertAgentCredential("codex", { codexAuth: "api" })).toThrow(/--codex-auth api/);
+  });
+
+  it("rejects codex subscription auth in sandbox mode", () => {
+    process.env.OPENAI_API_KEY = "x";
+    writeFileSync(join(emptyCodexHome, "auth.json"), "{}");
+    expect(() =>
+      assertAgentCredential("codex", { inSandbox: true, codexAuth: "subscription" }),
+    ).toThrow(/local-only/);
+  });
+
+  it("ignores codex subscription auth in sandbox auto mode", () => {
+    writeFileSync(join(emptyCodexHome, "auth.json"), "{}");
+    // With auth.json present, non-sandbox passes — sandbox still requires an API/gateway credential.
     expect(() => assertAgentCredential("codex")).not.toThrow();
     expect(() => assertAgentCredential("codex", { inSandbox: true })).toThrow(/OPENAI_API_KEY/);
   });
@@ -120,6 +160,44 @@ describe("assertAgentCredential", () => {
     // require fake ANTHROPIC_AUTH_TOKEN env vars.
     expect(() => assertAgentCredential("stub")).not.toThrow();
     expect(() => assertAgentCredential("anything-else")).not.toThrow();
+  });
+});
+
+describe("resolveCodexAuthMode", () => {
+  let saved: string | undefined;
+  beforeEach(() => {
+    saved = process.env.DEEPSEC_CODEX_AUTH;
+    delete process.env.DEEPSEC_CODEX_AUTH;
+    setLoadedConfig(defineConfig({ projects: [] }));
+  });
+  afterEach(() => {
+    if (saved === undefined) delete process.env.DEEPSEC_CODEX_AUTH;
+    else process.env.DEEPSEC_CODEX_AUTH = saved;
+    setLoadedConfig(defineConfig({ projects: [] }));
+  });
+
+  it("uses CLI value before env and config", () => {
+    process.env.DEEPSEC_CODEX_AUTH = "subscription";
+    setLoadedConfig(defineConfig({ projects: [], defaultCodexAuth: "api" }));
+    expect(resolveCodexAuthMode("auto")).toBe("auto");
+  });
+
+  it("uses env before config", () => {
+    process.env.DEEPSEC_CODEX_AUTH = "subscription";
+    setLoadedConfig(defineConfig({ projects: [], defaultCodexAuth: "api" }));
+    expect(resolveCodexAuthMode(undefined)).toBe("subscription");
+  });
+
+  it("falls back to config then auto", () => {
+    setLoadedConfig(defineConfig({ projects: [], defaultCodexAuth: "api" }));
+    expect(resolveCodexAuthMode(undefined)).toBe("api");
+    setLoadedConfig(defineConfig({ projects: [] }));
+    expect(resolveCodexAuthMode(undefined)).toBe("auto");
+  });
+
+  it("rejects invalid values", () => {
+    process.env.DEEPSEC_CODEX_AUTH = "browser";
+    expect(() => resolveCodexAuthMode(undefined)).toThrow(/auto, subscription, api/);
   });
 });
 

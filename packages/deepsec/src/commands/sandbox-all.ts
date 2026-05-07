@@ -3,12 +3,16 @@ import path from "node:path";
 import { getDataRoot, readProjectConfig } from "@deepsec/core";
 import { defaultModelForAgent } from "../agent-defaults.js";
 import { BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW } from "../formatters.js";
-import { assertAgentCredential, assertSandboxCredential } from "../preflight.js";
+import {
+  assertAgentCredential,
+  assertSandboxCredential,
+  resolveCodexAuthMode,
+} from "../preflight.js";
 import { resolveAgentType } from "../resolve-agent-type.js";
 import { orchestrate } from "../sandbox/orchestrator.js";
 import { partitionFiles } from "../sandbox/partitioner.js";
 import type { SandboxConfig, SandboxSubcommand } from "../sandbox/types.js";
-import { extractReinvestigate } from "./sandbox-process.js";
+import { extractFlag, extractReinvestigate, hasFlag } from "./sandbox-process.js";
 
 // Mirror of VALID_COMMANDS in sandbox-process.ts. Kept in sync by hand —
 // `enrich` is intentionally excluded: it runs locally (git committer
@@ -22,18 +26,6 @@ const VALID_COMMANDS: ReadonlySet<SandboxSubcommand> = new Set([
   "scan",
   "report",
 ]);
-
-function extractFlag(args: string[], flag: string): string | undefined {
-  const idx = args.indexOf(flag);
-  if (idx === -1 || idx + 1 >= args.length) return undefined;
-  const val = args[idx + 1];
-  if (val.startsWith("--")) return undefined;
-  return val;
-}
-
-function hasFlag(args: string[], flag: string): boolean {
-  return args.includes(flag);
-}
 
 function discoverProjects(): string[] {
   const dataDir = path.resolve(getDataRoot());
@@ -89,14 +81,19 @@ export async function sandboxAllCommand(
   const vcpus = opts.vcpus ?? Math.min(Math.ceil(concurrency / 2) * 2, 8);
   const timeout = opts.timeout ?? 5 * 60 * 60 * 1000;
   const agentType = resolveAgentType(extractFlag(passthrough, "--agent"));
+  const codexAuth =
+    agentType === "codex"
+      ? resolveCodexAuthMode(extractFlag(passthrough, "--codex-auth"))
+      : undefined;
 
   // Same preflight as sandbox-process — fail fast before fanning out.
   assertSandboxCredential();
-  assertAgentCredential(agentType, { inSandbox: true });
+  assertAgentCredential(agentType, { inSandbox: true, codexAuth });
 
   console.log(`${BOLD}Sandbox All${RESET} — ${CYAN}${command}${RESET}`);
   console.log(`  Total sandboxes: ${totalSandboxes}`);
   console.log(`  vCPUs per sandbox: ${vcpus}`);
+  if (codexAuth) console.log(`  Codex auth: ${codexAuth}`);
   if (passthrough.length > 0) console.log(`  Passthrough: ${passthrough.join(" ")}`);
   console.log();
 
@@ -201,6 +198,7 @@ export async function sandboxAllCommand(
       concurrency,
       batchSize: parseInt(extractFlag(passthrough, "--batch-size") ?? "5", 10) || 5,
       agentType,
+      codexAuth,
       model: extractFlag(passthrough, "--model") ?? defaultModelForAgent(agentType),
       snapshotId: undefined,
       saveSnapshot: false,

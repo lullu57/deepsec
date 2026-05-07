@@ -11,6 +11,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { type CodexAuthMode, getConfig, parseCodexAuthMode } from "@deepsec/core";
 import { getVercelOidcToken } from "@vercel/oidc";
 
 // Linkable URL — printed in error messages so users can paste the
@@ -79,6 +80,13 @@ export async function applyAiGatewayDefaults(): Promise<void> {
 
 function isCodex(agentType: string | undefined): boolean {
   return agentType === "codex";
+}
+
+export function resolveCodexAuthMode(provided?: string): CodexAuthMode {
+  return parseCodexAuthMode(
+    provided ?? process.env.DEEPSEC_CODEX_AUTH ?? getConfig()?.defaultCodexAuth,
+    "--codex-auth",
+  );
 }
 
 /**
@@ -157,22 +165,63 @@ const KNOWN_BACKENDS = new Set<string>(["claude-agent-sdk", "codex"]);
  */
 export function assertAgentCredential(
   agentType: string | undefined,
-  options: { inSandbox?: boolean } = {},
+  options: { inSandbox?: boolean; codexAuth?: CodexAuthMode } = {},
 ): void {
   if (agentType !== undefined && !KNOWN_BACKENDS.has(agentType)) return;
 
   const anthropic = process.env.ANTHROPIC_AUTH_TOKEN;
   const openai = process.env.OPENAI_API_KEY;
+  const codexApiCredential = openai || process.env.AI_GATEWAY_API_KEY;
 
   if (isCodex(agentType)) {
-    // Codex prefers OPENAI_API_KEY; AI Gateway issues a single token that
-    // authenticates both backends, so an ANTHROPIC token is also accepted.
-    if (openai || anthropic) return;
+    const codexAuth = options.codexAuth ?? "auto";
+    if (options.inSandbox && codexAuth === "subscription") {
+      throw new Error(
+        `Codex subscription auth is local-only and cannot be used with Vercel Sandbox.\n` +
+          `\n` +
+          `  Use --codex-auth api with AI_GATEWAY_API_KEY or OPENAI_API_KEY for sandbox runs.`,
+      );
+    }
+    if (codexAuth === "subscription") {
+      if (hasLocalCodexAgent()) return;
+      throw new Error(
+        `Missing file-backed Codex subscription credentials for --agent codex --codex-auth subscription.\n` +
+          `\n` +
+          `  Run:                  codex login\n` +
+          `  Expected auth file:    ${join(process.env.CODEX_HOME || join(homedir(), ".codex"), "auth.json")}\n` +
+          `  Note: deepsec subscription orchestration currently supports file-backed Codex auth.json.`,
+      );
+    }
+    if (codexAuth === "api") {
+      // Codex needs an OpenAI-compatible credential. AI_GATEWAY_API_KEY is
+      // accepted directly because CLI startup expands it into OPENAI_API_KEY.
+      if (codexApiCredential) return;
+      throw new Error(
+        `Missing API credentials for --agent codex --codex-auth api.\n` +
+          `\n` +
+          `  Add to .env.local:    AI_GATEWAY_API_KEY=vck_…   (or OPENAI_API_KEY=…)\n` +
+          `  Setup: ${SETUP_DOC_URL}`,
+      );
+    }
+    // auto: preserve existing precedence. API/gateway credentials win;
+    // otherwise local file-backed Codex subscription auth is allowed only
+    // outside remote sandbox workers.
+    if (codexApiCredential) return;
     if (!options.inSandbox && hasLocalCodexAgent()) return;
+    if (options.inSandbox) {
+      throw new Error(
+        `Missing API credentials for sandboxed --agent codex.\n` +
+          `\n` +
+          `  Sandbox workers cannot use local codex login sessions.\n` +
+          `  Add to .env.local:    AI_GATEWAY_API_KEY=vck_…   (or OPENAI_API_KEY=…)\n` +
+          `  Setup: ${SETUP_DOC_URL}`,
+      );
+    }
     throw new Error(
       `Missing AI credentials for --agent codex.\n` +
         `\n` +
         `  Add to .env.local:    AI_GATEWAY_API_KEY=vck_…   (or OPENAI_API_KEY=…)\n` +
+        `  Or run locally:       codex login && deepsec process --agent codex --codex-auth subscription\n` +
         `  Setup: ${SETUP_DOC_URL}`,
     );
   }

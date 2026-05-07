@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { CodexAuthMode } from "@deepsec/core";
 import { ensureProject, readProjectConfig } from "@deepsec/core";
 import { process as processRun } from "@deepsec/processor";
 import { scanFiles } from "@deepsec/scanner";
@@ -7,7 +8,7 @@ import { defaultModelForAgent } from "../agent-defaults.js";
 import { resolveFiles } from "../file-sources.js";
 import { BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW } from "../formatters.js";
 import { renderPrComment } from "../pr-comment.js";
-import { assertAgentCredential } from "../preflight.js";
+import { assertAgentCredential, resolveCodexAuthMode } from "../preflight.js";
 import { renderQuotaMessage } from "../quota-message.js";
 import { resolveAgentType } from "../resolve-agent-type.js";
 import { resolveProjectId, resolveProjectIdForDirect } from "../resolve-project-id.js";
@@ -78,6 +79,7 @@ export async function processCommand(opts: {
   projectId?: string;
   runId?: string;
   agent?: string;
+  codexAuth?: string;
   model?: string;
   maxTurns?: number;
   /** Commander yields `true` when bare; string (unparsed) when an arg is provided */
@@ -121,8 +123,9 @@ async function processStandardMode(opts: Parameters<typeof processCommand>[0]) {
   const effectiveRoot = opts.root ?? project.rootPath;
   const agentType = resolveAgentType(opts.agent);
   const model = opts.model ?? defaultModelForAgent(agentType);
+  const codexAuth = authModeForAgent(agentType, opts.codexAuth);
 
-  assertAgentCredential(agentType);
+  assertAgentCredential(agentType, { codexAuth });
 
   // --reinvestigate  → true (re-investigate all)
   // --reinvestigate 2 → number (only files with < 2 analyses)
@@ -141,6 +144,7 @@ async function processStandardMode(opts: Parameters<typeof processCommand>[0]) {
 
   console.log(`${BOLD}Processing${RESET} project ${BOLD}${projectId}${RESET}`);
   console.log(`  Agent: ${agentType} (${model})`);
+  if (codexAuth) console.log(`  Codex auth: ${codexAuth}`);
   console.log(`  Root: ${effectiveRoot}${opts.root ? " (override)" : ""}`);
   if (opts.manifest) {
     console.log(`  Manifest: ${opts.manifest}`);
@@ -164,7 +168,7 @@ async function processStandardMode(opts: Parameters<typeof processCommand>[0]) {
     projectId,
     runId: opts.runId,
     agentType,
-    config: { model, ...(opts.maxTurns ? { maxTurns: opts.maxTurns } : {}) },
+    config: buildModelConfig(model, opts.maxTurns, codexAuth),
     reinvestigate,
     limit: opts.limit,
     concurrency: opts.concurrency,
@@ -267,7 +271,8 @@ async function processDirectMode(opts: Parameters<typeof processCommand>[0]) {
 
   const agentType = resolveAgentType(opts.agent);
   const model = opts.model ?? defaultModelForAgent(agentType);
-  assertAgentCredential(agentType);
+  const codexAuth = authModeForAgent(agentType, opts.codexAuth);
+  assertAgentCredential(agentType, { codexAuth });
 
   // Resolve the file list.
   const resolved = resolveFiles({
@@ -288,6 +293,7 @@ async function processDirectMode(opts: Parameters<typeof processCommand>[0]) {
   console.log(`  Source: ${resolved.sourceLabel}`);
   console.log(`  Files: ${resolved.filePaths.length}`);
   console.log(`  Agent: ${agentType} (${model})`);
+  if (codexAuth) console.log(`  Codex auth: ${codexAuth}`);
   console.log(`  Root: ${rootPath}`);
   console.log();
 
@@ -316,7 +322,7 @@ async function processDirectMode(opts: Parameters<typeof processCommand>[0]) {
     projectId,
     runId: opts.runId,
     agentType,
-    config: { model, ...(opts.maxTurns ? { maxTurns: opts.maxTurns } : {}) },
+    config: buildModelConfig(model, opts.maxTurns, codexAuth),
     concurrency: opts.concurrency,
     batchSize: opts.batchSize,
     rootPathOverride: rootPath,
@@ -379,4 +385,23 @@ async function processDirectMode(opts: Parameters<typeof processCommand>[0]) {
   }
   console.log();
   console.log(`${GREEN}No findings.${RESET}`);
+}
+
+function authModeForAgent(
+  agentType: string,
+  provided: string | undefined,
+): CodexAuthMode | undefined {
+  return agentType === "codex" ? resolveCodexAuthMode(provided) : undefined;
+}
+
+function buildModelConfig(
+  model: string,
+  maxTurns: number | undefined,
+  codexAuth: CodexAuthMode | undefined,
+): Record<string, unknown> {
+  return {
+    model,
+    ...(maxTurns ? { maxTurns } : {}),
+    ...(codexAuth ? { codexAuth } : {}),
+  };
 }

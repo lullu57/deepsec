@@ -86,7 +86,7 @@ export function initCommand(opts: InitOpts) {
   if (wsRel !== ".") console.log(`  cd ${wsRel}`);
   console.log(`  pnpm install                          ${DIM}# installs deepsec${RESET}`);
   console.log(
-    `  ${DIM}# Set AI_GATEWAY_API_KEY in .env.local (or skip if claude/codex CLI is logged in)${RESET}`,
+    `  ${DIM}# Set AI_GATEWAY_API_KEY in .env.local, or run codex login + --codex-auth subscription locally${RESET}`,
   );
   console.log();
   console.log(
@@ -225,9 +225,9 @@ Currently configured project: \`${id}\` (target: \`${targetRel}\`).
 1. \`pnpm install\` — installs deepsec.
 2. Add an AI Gateway / Anthropic / OpenAI token to \`.env.local\`. If
    you already have \`claude\` or \`codex\` CLI logged in on this
-   machine, you can skip the token for non-sandbox runs (\`process\` /
-   \`revalidate\` / \`triage\`); deepsec auto-detects and reuses the
-   subscription. See
+   machine, non-sandbox runs (\`process\` / \`revalidate\` / \`triage\`)
+   can reuse the subscription. For Codex, use
+   \`--codex-auth subscription\` to force local ChatGPT auth. See
    \`node_modules/deepsec/dist/docs/vercel-setup.md\` after install.
 3. Open the parent repo in your coding agent (Claude Code, Cursor, …)
    and have it follow \`data/${id}/SETUP.md\` to fill in

@@ -54,32 +54,43 @@ Both work. Different strengths:
 
 - **Claude (Opus):** strong at reasoning about authorization shapes and
   cross-file flows. The default. Most expensive.
-- **Codex (gpt-5.5):** runs in a strict sandbox (read-only, no network).
-  Fast at grep-heavy investigations. Cheaper.
+- **Codex (gpt-5.5):** runs with network disabled. Local runs use
+  workspace-write filesystem access; Vercel Sandbox runs rely on the VM
+  boundary. Fast at grep-heavy investigations. Cheaper.
 
 Mix them. Run Claude first, then re-process unconvincing findings with
 `--agent codex --reinvestigate` for a second opinion. Findings dedupe
 across agents.
 
-## Should I use Vercel AI Gateway or Anthropic directly?
+## Should I use Vercel AI Gateway or a direct provider key?
 
 Either works. The gateway gives you provider failover, observability,
-and zero data retention. One token covers Claude and Codex. For a quick
-evaluation, use Anthropic directly. For ongoing production scanning, use
-the gateway.
+and zero data retention. One token covers Claude and Codex. For ongoing
+production scanning, use the gateway.
 
 ```bash
-# Direct Anthropic
+# AI Gateway (recommended)
+AI_GATEWAY_API_KEY=vck_...
+
+# Direct Anthropic for --agent claude
 ANTHROPIC_AUTH_TOKEN=sk-ant-...
 ANTHROPIC_BASE_URL=https://api.anthropic.com
 
-# AI Gateway (recommended)
-ANTHROPIC_AUTH_TOKEN=vck_...
-ANTHROPIC_BASE_URL=https://ai-gateway.vercel.sh
+# Direct OpenAI-compatible Codex
+OPENAI_API_KEY=sk-...
 ```
 
 If `claude` or `codex` is already logged in on this machine, non-sandbox
-runs reuse that subscription — no API key needed.
+runs can reuse that subscription — no API key needed. For Codex, force
+that path with:
+
+```bash
+codex login
+pnpm deepsec process --agent codex --codex-auth subscription --concurrency 2
+```
+
+`--codex-auth auto` is the default and uses API/gateway credentials
+first when present. `--codex-auth api` never uses local ChatGPT auth.
 
 See [vercel-setup.md](vercel-setup.md) for how to get a gateway key
 and how to wire up Vercel Sandbox auth (OIDC or access token).
@@ -105,7 +116,9 @@ in parallel. Worth it when:
 - You're running this as a scheduled job in CI/CD.
 
 Otherwise local execution is simpler. The sandbox path needs the
-`@vercel/sandbox` SDK (already a dep) and a Vercel account.
+`@vercel/sandbox` SDK (already a dep) and a Vercel account. Codex
+subscription auth is local-only; sandbox Codex runs require
+`--codex-auth api` with gateway/API credentials.
 
 [sb]: https://vercel.com/docs/sandbox
 

@@ -12,6 +12,7 @@ export type {
   AgentPluginRef,
   AnalysisEntry,
   CandidateMatch,
+  CodexAuthMode,
   Confidence,
   // Config
   DeepsecConfig,
@@ -47,12 +48,14 @@ export type {
   TriagePriority,
 } from "@deepsec/core";
 export {
+  CODEX_AUTH_MODES,
   defineConfig,
   findProject,
   getConfig,
   getConfigPath,
   getRegistry,
   PluginRegistry,
+  parseCodexAuthMode,
   setLoadedConfig,
 } from "@deepsec/core";
 

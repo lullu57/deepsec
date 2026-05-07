@@ -138,6 +138,10 @@ program
     "--model <model>",
     "Model to use (default: claude-opus-4-7 for claude, gpt-5.5 for codex)",
   )
+  .option(
+    "--codex-auth <mode>",
+    "Codex auth mode for --agent codex: auto, subscription, or api (default: auto)",
+  )
   .option("--max-turns <n>", "Max conversation turns per batch (default: 150)", parseInt)
   .option(
     "--reinvestigate [n]",
@@ -197,6 +201,10 @@ program
   .option(
     "--model <model>",
     "Model to use (default: claude-opus-4-7 for claude, gpt-5.5 for codex)",
+  )
+  .option(
+    "--codex-auth <mode>",
+    "Codex auth mode for --agent codex: auto, subscription, or api (default: auto)",
   )
   .option("--max-turns <n>", "Max conversation turns per batch (default: 150)", parseInt)
   .option(
